@@ -1,5 +1,5 @@
 ---
-name: sculta-shorts
+name: shortglb
 description: >-
   Generate Zack D. Films-style 1080x1920 60fps 3D explainer YouTube Shorts using
   Sculta CAD geometry (.glb), Three.js WebGL GPU rendering on pure #000000 black,
@@ -8,7 +8,7 @@ description: >-
   YouTube Shorts with accurate 3D models, zoom-in cutaways, and voiceover.
 ---
 
-# Sculta 3D Shorts Skill
+# shortglb — 3D Explainer Shorts Skill
 
 Build full-screen **1080×1920 (9:16), 60 fps** 3D explainer Shorts from watertight **Sculta** CAD parts, rendered in **Three.js** via headless Chrome and streamed directly into **FFmpeg** with **Kokoro ONNX** narration and procedural sound effects.
 

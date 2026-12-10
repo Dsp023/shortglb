@@ -1,4 +1,4 @@
-# Sculta Shorts — 3D Tech & Engineering YouTube Shorts Pipeline
+# shortglb — 3D Tech & Engineering YouTube Shorts Pipeline
 
 Generate **1080×1920, 60 fps** Zack D. Films–style 3D explainer YouTube Shorts built from accurate, watertight **Sculta** CAD models, rendered in **Three.js (WebGL)**, narrated with **Kokoro ONNX TTS**, and streamed straight into **FFmpeg** with zero intermediate frame files on disk.
 
