@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 1080px;
+    height: 1920px;
+    overflow: hidden;
+    background: #000000;
+  }
+  canvas#gl { display: none; }
+  canvas#comp { display: block; width: 1080px; height: 1920px; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "/node_modules/three/build/three.module.js",
+    "three/addons/": "/node_modules/three/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<canvas id="gl" width="1080" height="1920"></canvas>
+<canvas id="comp" width="1080" height="1920"></canvas>
+
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+
+const W = 1080, H = 1920;
+const glCanvas = document.getElementById("gl");
+const compCanvas = document.getElementById("comp");
+const ctx = compCanvas.getContext("2d", { alpha: false });
+
+const renderer = new THREE.WebGLRenderer({
+  canvas: glCanvas,
+  antialias: true,
+  powerPreference: "high-performance",
+  preserveDrawingBuffer: true,
+});
+renderer.setSize(W, H, false);
+renderer.setPixelRatio(1);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+renderer.localClippingEnabled = true;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x000000);
+scene.fog = new THREE.FogExp2(0x000000, 0.0042);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 1.05;
+
+const camera = new THREE.PerspectiveCamera(44, W / H, 1.0, 2600);
+
+// Subtle floating 3D star/data motes across pure black void
+const moteCount = 900;
+const motePos = new Float32Array(moteCount * 3);
+for (let i = 0; i < moteCount; i++) {
+  motePos[i * 3 + 0] = (Math.sin(i * 12.9898) * 43758.5453 % 1) * 700 - 150;
+  motePos[i * 3 + 1] = (Math.sin(i * 78.233) * 19341.123 % 1) * 520 - 260;
+  motePos[i * 3 + 2] = (Math.sin(i * 39.425) * 63129.871 % 1) * 700 - 220;
+}
+const moteGeo = new THREE.BufferGeometry();
+moteGeo.setAttribute("position", new THREE.BufferAttribute(motePos, 3));
+const motes = new THREE.Points(
+  moteGeo,
+  new THREE.PointsMaterial({ color: 0x38bdf8, size: 1.8, transparent: true, opacity: 0.45 })
+);
+scene.add(motes);
+
+// Dramatic multi-directional studio + neon rim lighting
+const keyLight = new THREE.DirectionalLight(0xfff6e8, 2.8);
+keyLight.position.set(140, 220, 180);
+scene.add(keyLight);
+
+const rimCyan = new THREE.DirectionalLight(0x22d3ee, 2.6);
+rimCyan.position.set(-160, 120, -140);
+scene.add(rimCyan);
+
+const rimGold = new THREE.DirectionalLight(0xfacc15, 1.6);
+rimGold.position.set(220, -80, 160);
+scene.add(rimGold);
+
+scene.add(new THREE.HemisphereLight(0x94a3b8, 0x050508, 0.55));
+
+// Load Sculta GLB
+const templates = {};
+const gltf = await new Promise((resolve, reject) => {
+  new GLTFLoader().load("/output/transformer_v2.glb", resolve, undefined, reject);
+});
+
+for (const child of [...gltf.scene.children]) {
+  child.traverse((obj) => {
+    if (obj.isMesh) {
+      obj.geometry.scale(1000, 1000, 1000);
+      obj.geometry.computeBoundingBox();
+      obj.geometry.computeBoundingSphere();
+      obj.material = obj.material.clone();
+      obj.material.side = THREE.DoubleSide;
+    }
+  });
+  templates[child.name] = child;
+}
+
+function clonePart(name, colorHex = null, emissiveHex = null, emissiveInt = 0.0) {
+  const c = templates[name].clone();
+  c.traverse((o) => {
+    if (o.isMesh) {
+      o.material = o.material.clone();
+      if (colorHex !== null) o.material.color.setHex(colorHex);
+      if (emissiveHex !== null) {
+        o.material.emissive.setHex(emissiveHex);
+        o.material.emissiveIntensity = emissiveInt;
+      }
+    }
+  });
+  return c;
+}
+
+// Long glowing fiber highways connecting the 5 3D world stations so transitions feel physically connected!
+const stationCenters = [
+  new THREE.Vector3(0, 0, 0),
+  new THREE.Vector3(210, 130, -130),
+  new THREE.Vector3(410, 15, 30),
+  new THREE.Vector3(250, -135, 210),
+  new THREE.Vector3(0, -35, 360),
+];
+
+for (let s = 0; s < stationCenters.length - 1; s++) {
+  const p0 = stationCenters[s];
+  const p1 = stationCenters[s + 1];
+  const mid = p0.clone().lerp(p1, 0.5);
+  mid.y += 28;
+  const curve = new THREE.CatmullRomCurve3([p0, mid, p1]);
+  const cable = new THREE.Mesh(
+    new THREE.TubeGeometry(curve, 48, 0.9, 8, false),
+    new THREE.MeshBasicMaterial({ color: 0x0ea5e9, transparent: true, opacity: 0.32 })
+  );
+  scene.add(cable);
+}
+
+// ============================================================
+// STATION 1: Chute Bottleneck + Parallel Token Pedestals (0,0,0)
+// ============================================================
+const st1 = new THREE.Group();
+st1.position.copy(stationCenters[0]);
+scene.add(st1);
+
+const chute = clonePart("chute");
+chute.position.set(-48, 0, 0);
+chute.rotation.y = 0.15;
+st1.add(chute);
+
+const chuteTokens = [
+  { blk: clonePart("token_prism", 0xdc2626, 0x991b1b, 0.8), lbl: clonePart("lbl_the") },
+  { blk: clonePart("token_prism", 0xdc2626, 0x991b1b, 0.8), lbl: clonePart("lbl_river") },
+];
+chuteTokens.forEach((ct, idx) => {
+  ct.lbl.position.set(0, 13.0, 0);
+  ct.lbl.rotation.x = 1.0;
+  ct.blk.add(ct.lbl);
+  ct.blk.position.set(-48 - idx * 14, 3.8, 0);
+  st1.add(ct.blk);
+});
+
+const s1Xs = [-24, -6, 12, 30, 48];
+const s1Zs = [8, 2, 0, 2, 8];
+const s1Labels = ["lbl_the", "lbl_river", "lbl_bank", "lbl_was", "lbl_steep"];
+const s1Tokens = [];
+for (let i = 0; i < 5; i++) {
+  const ped = clonePart("pedestal");
+  ped.position.set(s1Xs[i], -1.5, s1Zs[i]);
+  st1.add(ped);
+
+  const blk = clonePart("token_prism", i === 2 ? 0x38bdf8 : 0x64748b, i === 2 ? 0x0284c7 : 0x000000, i === 2 ? 0.6 : 0);
+  const lbl = clonePart(s1Labels[i]);
+  lbl.position.set(0, 13.2, 0.8);
+  lbl.rotation.x = 1.05;
+  blk.add(lbl);
+  blk.position.set(s1Xs[i], 2.0, s1Zs[i]);
+  st1.add(blk);
+  s1Tokens.push(blk);
+}
+
+const s1Shock = new THREE.Mesh(
+  new THREE.RingGeometry(6, 9, 64),
+  new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0, side: THREE.DoubleSide })
+);
+s1Shock.rotation.x = -Math.PI / 2;
+s1Shock.position.set(12, 1.0, 0);
+st1.add(s1Shock);
+
+// ============================================================
+// STATION 2: 3D Semantic Vector Space (210, 130, -130)
+// ============================================================
+const st2 = new THREE.Group();
+st2.position.copy(stationCenters[1]);
+scene.add(st2);
+
+// X, Y, Z Sculta Coordinate Axes
+const axY = clonePart("axis_arrow", 0xfacc15, 0xca8a04, 0.8);
+axY.position.set(0, -24, 0);
+st2.add(axY);
+
+const axX = clonePart("axis_arrow", 0x22d3ee, 0x0891b2, 0.8);
+axX.rotation.z = -Math.PI / 2;
+axX.position.set(-28, 0, 0);
+st2.add(axX);
+
+const axZ = clonePart("axis_arrow", 0x34d399, 0x059669, 0.8);
+axZ.rotation.x = Math.PI / 2;
+axZ.position.set(0, 0, -28);
+st2.add(axZ);
+
+// BANK exploding into 6 hexagonal vec_layers at center
+const s2BankGroup = new THREE.Group();
+st2.add(s2BankGroup);
+const s2Layers = [];
+for (let k = 0; k < 6; k++) {
+  const lay = clonePart("vec_layer");
+  lay.position.set(0, k * 3.8 - 10, 0);
+  s2BankGroup.add(lay);
+  s2Layers.push(lay);
+}
+const s2BankLbl = clonePart("lbl_bank");
+s2BankLbl.position.set(0, 16, 0);
+s2BankLbl.rotation.x = 1.25;
+s2BankGroup.add(s2BankLbl);
+
+// RIVER + STEEP clustered close in top-right (+X, +Y)
+const s2River = clonePart("vec_node", 0x38bdf8, 0x0284c7, 0.9);
+const lRiver2 = clonePart("lbl_river");
+lRiver2.position.set(0, 7.5, 0); lRiver2.rotation.x = 1.25;
+s2River.add(lRiver2);
+s2River.position.set(17, 17, 6);
+st2.add(s2River);
+
+const s2Steep = clonePart("vec_node", 0x38bdf8, 0x0284c7, 0.9);
+const lSteep2 = clonePart("lbl_steep");
+lSteep2.position.set(0, 7.5, 0); lSteep2.rotation.x = 1.25;
+s2Steep.add(lSteep2);
+s2Steep.position.set(22, 6, -8);
+st2.add(s2Steep);
+
+// MONEY isolated far away (-X, -Y)
+const s2Money = clonePart("vec_node", 0xef4444, 0xb91c1c, 0.9);
+const lMoney2 = clonePart("lbl_money");
+lMoney2.position.set(0, 7.5, 0); lMoney2.rotation.x = 1.25;
+s2Money.add(lMoney2);
+s2Money.position.set(-21, -15, 10);
+st2.add(s2Money);
+
+// ============================================================
+// STATION 3: Self-Attention Ring & Gyroscope (410, 15, 30)
+// ============================================================
+const st3 = new THREE.Group();
+st3.position.copy(stationCenters[2]);
+scene.add(st3);
+
+const ringDeck = clonePart("ring_deck");
+st3.add(ringDeck);
+
+const gyroOuter = clonePart("gyro_outer");
+const gyroInner = clonePart("gyro_outer", 0xfacc15, 0xca8a04, 0.8);
+gyroInner.scale.setScalar(0.76);
+const gyroGear = clonePart("gyro_gear");
+st3.add(gyroOuter);
+st3.add(gyroInner);
+st3.add(gyroGear);
+
+// 5 radial token nodes around the ring (radius 48)
+const ringPos = [];
+const s3Tokens = [];
+for (let i = 0; i < 5; i++) {
+  const ang = -Math.PI * 0.5 + (i * Math.PI * 2) / 5;
+  const rx = 48 * Math.cos(ang);
+  const rz = 48 * Math.sin(ang);
+  ringPos.push(new THREE.Vector3(rx, 8.5, rz));
+
+  const blk = clonePart(
+    "token_prism",
+    i === 2 ? 0xfacc15 : (i === 1 || i === 4 ? 0x0ea5e9 : 0x475569),
+    i === 2 ? 0xca8a04 : (i === 1 || i === 4 ? 0x0369a1 : 0x000000),
+    i === 2 ? 0.7 : (i === 1 || i === 4 ? 0.5 : 0)
+  );
+  blk.position.set(rx, 2.2, rz);
+  blk.lookAt(0, 2.2, 0);
+  const lbl = clonePart(s1Labels[i]);
+  lbl.position.set(0, 13.5, 0);
+  lbl.rotation.x = 1.1;
+  blk.add(lbl);
+  st3.add(blk);
+  s3Tokens.push(blk);
+}
+
+// Curved laser attention beams from BANK (idx 2) across the ring
+const s3Beams = [];
+for (let j = 0; j < 5; j++) {
+  if (j === 2) continue;
+  const p0 = ringPos[2];
+  const p1 = ringPos[j];
+  const isStrong = j === 1 || j === 4;
+  const mid = new THREE.Vector3(0, isStrong ? 22 : 12, 0);
+  const curve = new THREE.CatmullRomCurve3([p0, mid, p1]);
+  const beam = new THREE.Mesh(
+    new THREE.TubeGeometry(curve, 36, isStrong ? 1.15 : 0.35, 10, false),
+    new THREE.MeshBasicMaterial({
+      color: isStrong ? 0xfacc15 : 0x38bdf8,
+      transparent: true,
+      opacity: 0,
+    })
+  );
+  st3.add(beam);
+  s3Beams.push({ mesh: beam, isStrong });
+}
+
+// ============================================================
+// STATION 4: Neural Cutaway Core & Vector Shift (250, -135, 210)
+// ============================================================
+const st4 = new THREE.Group();
+st4.position.copy(stationCenters[3]);
+scene.add(st4);
+
+const s4Clip = new THREE.Plane(new THREE.Vector3(0, 0, -1), 100);
+const neuralCore = clonePart("neural_core");
+neuralCore.position.set(0, -10, 0);
+neuralCore.traverse((o) => {
+  if (o.isMesh) {
+    o.material.clippingPlanes = [s4Clip];
+    o.material.clipShadows = true;
+  }
+});
+st4.add(neuralCore);
+
+const s4Coil = clonePart("coil");
+s4Coil.position.set(0, -8, 0);
+s4Coil.traverse((o) => {
+  if (o.isMesh) {
+    o.material.clippingPlanes = [s4Clip];
+    o.material.clipShadows = true;
+  }
+});
+st4.add(s4Coil);
+
+// Glowing internal plasma core exposed by cutaway
+const plasmaCore = new THREE.Mesh(
+  new THREE.CylinderGeometry(7.5, 7.5, 26, 24),
+  new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.78 })
+);
+plasmaCore.position.set(0, 3, 0);
+st4.add(plasmaCore);
+
+const s4Laser = new THREE.Mesh(
+  new THREE.PlaneGeometry(60, 34),
+  new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false })
+);
+s4Laser.add(
+  new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.PlaneGeometry(60, 34)),
+    new THREE.LineBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.9 })
+  )
+);
+s4Laser.visible = false;
+st4.add(s4Laser);
+
+// BANK node sliding toward RIVER/STEEP above the neural core, away from MONEY
+const s4Bank = clonePart("vec_node", 0xfacc15, 0xca8a04, 0.9);
+const s4BankLbl = clonePart("lbl_bank");
+s4BankLbl.position.set(0, 7.5, 0); s4BankLbl.rotation.x = 1.25;
+s4Bank.add(s4BankLbl);
+st4.add(s4Bank);
+
+const s4WaterCluster = clonePart("vec_node", 0x22d3ee, 0x0891b2, 0.9);
+const s4WaterLbl = clonePart("lbl_river");
+s4WaterLbl.position.set(0, 7.5, 0); s4WaterLbl.rotation.x = 1.25;
+s4WaterCluster.add(s4WaterLbl);
+s4WaterCluster.position.set(20, 24, 0);
+st4.add(s4WaterCluster);
+
+const s4Money = clonePart("vec_node", 0xef4444, 0x991b1b, 0.8);
+const s4MoneyLbl = clonePart("lbl_money");
+s4MoneyLbl.position.set(0, 7.5, 0); s4MoneyLbl.rotation.x = 1.25;
+s4Money.add(s4MoneyLbl);
+s4Money.position.set(-20, 20, 0);
+st4.add(s4Money);
+
+// ============================================================
+// STATION 5: Output Logit Arena & Crown Halo (0, -35, 360)
+// ============================================================
+const st5 = new THREE.Group();
+st5.position.copy(stationCenters[4]);
+scene.add(st5);
+
+const probArena = clonePart("prob_arena");
+st5.add(probArena);
+
+const s5Heights = [0.22, 0.34, 0.19, 0.44, 0.28, 1.0, 0.31, 0.18, 0.38, 0.24];
+const s5Cols = [];
+for (let i = 0; i < 10; i++) {
+  const ang = lerp(-Math.PI * 0.72, Math.PI * 0.72, i / 9);
+  const r = 34;
+  const col = clonePart("prob_col");
+  let matRef = null;
+  col.traverse((o) => { if (o.isMesh) matRef = o.material; });
+  col.position.set(r * Math.sin(ang), 0, -r * Math.cos(ang));
+  st5.add(col);
+  s5Cols.push({ mesh: col, mat: matRef, targetH: s5Heights[i], isWin: i === 5 });
+}
+
+const haloRing = clonePart("halo_ring");
+st5.add(haloRing);
+
+const muddyLbl = clonePart("lbl_muddy");
+muddyLbl.rotation.x = 1.35;
+st5.add(muddyLbl);
+
+// ============================================================
+// Timeline + Kinetic Captions
+// ============================================================
+const timeline = await fetch("/output/transformer_v2_timeline.json").then((r) => r.json());
+
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const smoothstep = (x) => { const t = clamp01(x); return t * t * (3 - 2 * t); };
+const smootherstep = (x) => { const t = clamp01(x); return t * t * t * (t * (t * 6 - 15) + 10); };
+const easeOutBack = (x) => {
+  const t = clamp01(x) - 1;
+  const s = 1.70158;
+  return 1 + t * t * ((s + 1) * t + s);
+};
+function lerp(a, b, t) { return a + (b - a) * t; }
+
+function lerpV3(a, b, t) {
+  return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+}
+
+function setCam(pos, target, fov = 44) {
+  camera.fov = fov;
+  camera.updateProjectionMatrix();
+  camera.position.set(pos[0], pos[1], pos[2]);
+  camera.lookAt(target[0], target[1], target[2]);
+}
+
+function drawKineticCaption(txt, popAge) {
+  if (!txt) return;
+  const pop = 1 + 0.18 * Math.exp(-popAge * 26.0);
+  ctx.save();
+  ctx.translate(W / 2, 1495);
+  ctx.scale(pop, pop);
+
+  ctx.font = '900 76px "Segoe UI Black", "Arial Black", sans-serif';
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+
+  const words = txt.toUpperCase().split(" ");
+  const lines = [];
+  let cur = [];
+  for (const w of words) {
+    const cand = [...cur, w].join(" ");
+    if (ctx.measureText(cand).width <= 880 || cur.length === 0) cur.push(w);
+    else { lines.push(cur); cur = [w]; }
+  }
+  if (cur.length) lines.push(cur);
+
+  const lineH = 86;
+  const startY = -((lines.length - 1) * lineH) / 2;
+
+  lines.forEach((lw, li) => {
+    const totalW = ctx.measureText(lw.join(" ")).width;
+    let curX = -totalW / 2;
+    const cy = startY + li * lineH;
+    for (let wi = 0; wi < lw.length; wi++) {
+      const token = lw[wi] + (wi < lw.length - 1 ? " " : "");
+      const isCyan = /PROMPT|3D|COORDINATE|RIVER|STEEP|BEAMS|NEURAL|WATER/i.test(lw[wi]);
+      const isGold = /BLASTS|ONCE|ATTENTION|BANK|REWRITES|WINNER|ROCKETS/i.test(lw[wi]);
+      const isRed = /MONEY|ONE/i.test(lw[wi]) && txt.includes("MONEY");
+
+      ctx.lineJoin = "round";
+      ctx.lineWidth = 18;
+      ctx.strokeStyle = "#000000";
+      ctx.shadowColor = isGold ? "rgba(250,204,21,0.55)" : (isCyan ? "rgba(34,211,238,0.55)" : "rgba(0,0,0,0.9)");
+      ctx.shadowBlur = isGold || isCyan ? 24 : 14;
+      ctx.strokeText(token, curX, cy);
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = isRed ? "#f87171" : (isGold ? "#facc15" : (isCyan ? "#38bdf8" : "#ffffff"));
+      ctx.fillText(token, curX, cy);
+      curX += ctx.measureText(token).width;
+    }
+  });
+  ctx.restore();
+}
+
+// Helper: camera endpoints per scene so whip-fly transitions match seamlessly!
+function getScenePose(id, u) {
+  const c0 = stationCenters[0], c1 = stationCenters[1], c2 = stationCenters[2], c3 = stationCenters[3], c4 = stationCenters[4];
+  if (id === "chute_slam") {
+    if (u < 0.48) {
+      const p = u / 0.48;
+      return {
+        pos: [lerp(-62, -32, smoothstep(p)), lerp(28, 38, p), lerp(64, 72, p)],
+        tgt: [-44, 4, 0],
+        fov: 42,
+      };
+    }
+    const p = (u - 0.48) / 0.52;
+    return {
+      pos: [lerp(-16, 34, smoothstep(p)), lerp(56, 86, smoothstep(p)), lerp(120, 158, smoothstep(p))],
+      tgt: [12, 6, 2],
+      fov: 45,
+    };
+  }
+  if (id === "vector_space") {
+    const az = lerp(-0.48, 0.45, smoothstep(u));
+    return {
+      pos: [c1.x + 144 * Math.sin(az), c1.y + lerp(28, 42, smoothstep(u)), c1.z + 144 * Math.cos(az)],
+      tgt: [c1.x, c1.y + 4, c1.z],
+      fov: 45,
+    };
+  }
+  if (id === "attention_ring") {
+    const az = lerp(-0.4, 0.65, smoothstep(u));
+    return {
+      pos: [c2.x + 158 * Math.sin(az), c2.y + lerp(118, 92, smoothstep(u)), c2.z + 158 * Math.cos(az)],
+      tgt: [c2.x, c2.y + 6, c2.z],
+      fov: 45,
+    };
+  }
+  if (id === "neural_cutaway") {
+    const az = lerp(0.45, -0.38, smoothstep(u));
+    return {
+      pos: [c3.x + 132 * Math.sin(az), c3.y + lerp(20, 36, smoothstep(u)), c3.z + 132 * Math.cos(az)],
+      tgt: [c3.x, c3.y + 10, c3.z],
+      fov: 45,
+    };
+  }
+  // logit_arena
+  const az = lerp(-0.45, 0.38, smoothstep(u));
+  return {
+    pos: [c4.x + 136 * Math.sin(az), c4.y + lerp(18, 48, smoothstep(u)), c4.z + 136 * Math.cos(az)],
+    tgt: [c4.x, c4.y + 22, c4.z - 6],
+    fov: 45,
+  };
+}
+
+window.renderAtTime = (t) => {
+  let scIdx = timeline.scenes.length - 1;
+  for (let i = 0; i < timeline.scenes.length; i++) {
+    if (t >= timeline.scenes[i].start && t <= timeline.scenes[i].end) {
+      scIdx = i;
+      break;
+    }
+  }
+  const activeScene = timeline.scenes[scIdx];
+  const u = clamp01((t - activeScene.start) / Math.max(0.001, activeScene.dur));
+
+  motes.rotation.y = t * 0.03;
+
+  // Caption sync + pop-in age
+  const speechU = clamp01((t - activeScene.start) / Math.max(0.001, activeScene.speech_dur));
+  let capText = "";
+  let popAge = 1.0;
+  for (const [c0, c1, txt] of activeScene.chunks) {
+    if (speechU >= c0 && speechU <= c1 + 0.001) {
+      capText = txt;
+      popAge = (speechU - c0) * activeScene.speech_dur;
+      break;
+    }
+  }
+  if (!capText && activeScene.chunks.length) capText = activeScene.chunks[activeScene.chunks.length - 1][2];
+
+  // Camera with smooth fly-in transition over first 14% of scenes 1..4
+  const curPose = getScenePose(activeScene.id, u);
+  if (scIdx > 0 && u < 0.16) {
+    const prevPose = getScenePose(timeline.scenes[scIdx - 1].id, 1.0);
+    const trans = smootherstep(u / 0.16);
+    setCam(lerpV3(prevPose.pos, curPose.pos, trans), lerpV3(prevPose.tgt, curPose.tgt, trans), lerp(prevPose.fov, curPose.fov, trans));
+  } else {
+    setCam(curPose.pos, curPose.tgt, curPose.fov);
+  }
+
+  // Animate Station 1
+  if (activeScene.id === "chute_slam") {
+    const jam = u < 0.48;
+    if (jam) {
+      const p = u / 0.48;
+      chuteTokens[0].blk.position.x = -46 + Math.sin(p * 28) * 1.1;
+      chuteTokens[1].blk.position.x = -62 + Math.sin(p * 28) * 1.1;
+      s1Tokens.forEach((b) => { b.visible = false; });
+      s1Shock.material.opacity = 0;
+    } else {
+      const p = (u - 0.48) / 0.52;
+      const drop = easeOutBack(clamp01(p * 2.2));
+      s1Tokens.forEach((b, i) => {
+        b.visible = true;
+        b.position.y = lerp(65, 2.0, drop);
+      });
+      if (p > 0.2 && p < 0.8) {
+        const sp = (p - 0.2) / 0.6;
+        s1Shock.material.opacity = (1 - sp) * 0.9;
+        s1Shock.scale.setScalar(1 + sp * 9);
+      } else {
+        s1Shock.material.opacity = 0;
+      }
+    }
+  }
+
+  // Animate Station 2
+  const vU = activeScene.id === "vector_space" ? u : 0.6;
+  s2Layers.forEach((lay, k) => {
+    const exp = easeOutBack(clamp01((vU - k * 0.05) / 0.45));
+    lay.position.y = lerp(0, k * 4.2 - 10, exp);
+    lay.rotation.y = t * 0.9 + k * 0.4;
+  });
+  s2River.rotation.y = Math.sin(t * 1.4) * 0.15;
+  s2Steep.rotation.y = Math.sin(t * 1.3 + 1.0) * 0.15;
+  s2Money.rotation.y = Math.sin(t * 1.1 + 2.0) * 0.15;
+
+  // Animate Station 3
+  gyroOuter.rotation.x = t * 1.4;
+  gyroOuter.rotation.y = t * 1.1;
+  gyroInner.rotation.y = -t * 1.8;
+  gyroInner.rotation.z = t * 1.2;
+  gyroGear.rotation.z = t * 2.0;
+  const beamReveal = activeScene.id === "attention_ring" ? clamp01((u - 0.18) / 0.35) : 0.4;
+  s3Beams.forEach((b) => {
+    b.mesh.material.opacity = beamReveal * (b.isStrong ? 0.92 : 0.28);
+  });
+
+  // Animate Station 4
+  const c4U = activeScene.id === "neural_cutaway" ? u : 0.0;
+  const cutS = Math.sin(Math.PI * clamp01((c4U - 0.10) / 0.85));
+  const cutZ = stationCenters[3].z + lerp(28, -14, smoothstep(cutS));
+  s4Clip.constant = cutZ;
+  s4Laser.visible = activeScene.id === "neural_cutaway" && c4U > 0.12 && c4U < 0.95;
+  s4Laser.position.set(0, 3, cutZ - stationCenters[3].z);
+  s4Coil.rotation.y = t * 1.5;
+
+  // Pull BANK straight toward WATER (+X) and away from MONEY (-X)
+  const shift = activeScene.id === "neural_cutaway" ? smoothstep(clamp01((c4U - 0.25) / 0.65)) : 0;
+  s4Bank.position.set(lerp(-6, 14, shift), lerp(20, 24, shift), 0);
+  s4Bank.rotation.y = Math.sin(t * 1.5) * 0.15;
+
+  // Animate Station 5
+  const l5U = activeScene.id === "logit_arena" ? u : 0.5;
+  s5Cols.forEach((col, i) => {
+    const bu = easeOutBack(clamp01((l5U - i * 0.03) / 0.45));
+    const h = col.isWin
+      ? lerp(0.10, col.targetH * 1.25, easeOutBack(clamp01((l5U - 0.25) / 0.45)))
+      : lerp(0.10, col.targetH + 0.06 * Math.sin(t * 4 + i), bu);
+    col.mesh.scale.set(1, h, 1);
+    col.mesh.position.y = 0;
+    if (col.isWin) {
+      col.mat.color.setHex(0xfacc15);
+      col.mat.emissive.setHex(0xca8a04);
+      col.mat.emissiveIntensity = 0.85;
+      const topY = h * 36.0;
+      haloRing.position.set(col.mesh.position.x, topY - 7, col.mesh.position.z);
+      haloRing.rotation.x = Math.PI / 2 + Math.sin(t * 3) * 0.15;
+      haloRing.rotation.y = t * 2.0;
+      muddyLbl.position.set(col.mesh.position.x, topY + 6.5, col.mesh.position.z);
+      muddyLbl.visible = l5U > 0.45;
+    } else {
+      col.mat.color.setHex(0x475569);
+      col.mat.emissive.setHex(0x000000);
+    }
+  });
+
+  renderer.render(scene, camera);
+  ctx.drawImage(glCanvas, 0, 0);
+  drawKineticCaption(capText, popAge);
+};
+
+window.renderBatchAndStream = async (times) => {
+  for (let i = 0; i < times.length; i++) {
+    window.renderAtTime(times[i]);
+    const blob = await new Promise((res) => compCanvas.toBlob(res, "image/jpeg", 0.92));
+    await fetch("/frame", { method: "POST", body: blob });
+  }
+};
+
+window.__READY = true;
+</script>
+</body>
+</html>

@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 1080px;
+    height: 1920px;
+    overflow: hidden;
+    background: #05080e;
+  }
+  canvas#gl { display: none; }
+  canvas#comp { display: block; width: 1080px; height: 1920px; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "/node_modules/three/build/three.module.js",
+    "three/addons/": "/node_modules/three/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<canvas id="gl" width="1080" height="1920"></canvas>
+<canvas id="comp" width="1080" height="1920"></canvas>
+
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+
+const W = 1080, H = 1920;
+const glCanvas = document.getElementById("gl");
+const compCanvas = document.getElementById("comp");
+const ctx = compCanvas.getContext("2d", { alpha: false });
+
+const renderer = new THREE.WebGLRenderer({
+  canvas: glCanvas,
+  antialias: true,
+  powerPreference: "high-performance",
+  preserveDrawingBuffer: true,
+});
+renderer.setSize(W, H, false);
+renderer.setPixelRatio(1);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.06;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.localClippingEnabled = true;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x05080e);
+scene.fog = new THREE.FogExp2(0x05080e, 0.0024);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.98;
+
+const camera = new THREE.PerspectiveCamera(34, W / H, 1.0, 2000);
+
+// Studio floor
+const floor = new THREE.Mesh(
+  new THREE.CircleGeometry(420, 64),
+  new THREE.MeshStandardMaterial({ color: 0x070b12, metalness: 0.45, roughness: 0.50 })
+);
+floor.rotation.x = -Math.PI / 2;
+floor.position.set(18, -6.2, 0);
+floor.receiveShadow = true;
+scene.add(floor);
+
+const grid = new THREE.PolarGridHelper(260, 12, 6, 64, 0x101826, 0x0a0f18);
+grid.position.set(18, -6.12, 0);
+scene.add(grid);
+
+// Dramatic 3-point studio lighting
+const keyLight = new THREE.DirectionalLight(0xfff5e6, 2.8);
+keyLight.position.set(65, 110, 85);
+keyLight.castShadow = true;
+keyLight.shadow.mapSize.set(1024, 1024);
+keyLight.shadow.camera.near = 10;
+keyLight.shadow.camera.far = 350;
+keyLight.shadow.camera.left = -85;
+keyLight.shadow.camera.right = 85;
+keyLight.shadow.camera.top = 85;
+keyLight.shadow.camera.bottom = -85;
+keyLight.shadow.bias = -0.0005;
+scene.add(keyLight);
+
+const rimLight = new THREE.DirectionalLight(0x38bdf8, 2.2);
+rimLight.position.set(-80, 55, -75);
+scene.add(rimLight);
+
+const warmRim = new THREE.PointLight(0xfbbf24, 1.4, 260);
+warmRim.position.set(80, 25, -55);
+scene.add(warmRim);
+
+scene.add(new THREE.HemisphereLight(0x94a3b8, 0x0f172a, 0.55));
+
+// Clipping plane for cutaway scene
+const clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 100);
+const laserStrip = new THREE.Mesh(
+  new THREE.PlaneGeometry(106, 20),
+  new THREE.MeshBasicMaterial({
+    color: 0x22d3ee,
+    transparent: true,
+    opacity: 0.14,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  })
+);
+laserStrip.add(
+  new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.PlaneGeometry(106, 20)),
+    new THREE.LineBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.85 })
+  )
+);
+laserStrip.visible = false;
+scene.add(laserStrip);
+
+// Glowing pitch rings for involute highlight
+function makePitchRing(radius, colorHex) {
+  const geo = new THREE.TorusGeometry(radius, 0.35, 16, 96);
+  geo.rotateX(Math.PI / 2);
+  return new THREE.Mesh(
+    geo,
+    new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.0 })
+  );
+}
+const pitchRing1 = makePitchRing(12.0, 0x22d3ee);
+const pitchRing2 = makePitchRing(24.0, 0xfacc15);
+pitchRing1.position.set(0, 9.6, 0);
+pitchRing2.position.set(36, 9.6, 0);
+scene.add(pitchRing1);
+scene.add(pitchRing2);
+
+// Load Sculta GLB
+const asmRoot = new THREE.Group();
+scene.add(asmRoot);
+
+const parts = {};
+const boltCopies = [];
+const cutterCopies = [];
+
+const gltf = await new Promise((resolve, reject) => {
+  new GLTFLoader().load("/output/gears_cinematic.glb", resolve, undefined, reject);
+});
+
+for (const child of [...gltf.scene.children]) {
+  parts[child.name] = child;
+  child.traverse((obj) => {
+    if (obj.isMesh) {
+      obj.geometry.scale(1000, 1000, 1000);
+      obj.geometry.computeBoundingBox();
+      obj.geometry.computeBoundingSphere();
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+      obj.material = obj.material.clone();
+      obj.material.side = THREE.DoubleSide;
+      obj.material.clippingPlanes = [clipPlane];
+      obj.material.clipShadows = true;
+    }
+  });
+  asmRoot.add(child);
+}
+
+if (parts.base) {
+  parts.base.traverse((o) => {
+    if (o.isMesh) {
+      o.material.polygonOffset = true;
+      o.material.polygonOffsetFactor = 1;
+      o.material.polygonOffsetUnits = 1;
+    }
+  });
+}
+
+const boltCoords = [
+  [-25, -24],
+  [-25, 24],
+  [61, -24],
+  [61, 24],
+];
+if (parts.bolt) {
+  parts.bolt.visible = false;
+  for (const [bx, bz] of boltCoords) {
+    const b = parts.bolt.clone();
+    b.traverse((o) => {
+      if (o.isMesh) {
+        o.material = o.material.clone();
+        o.material.clippingPlanes = [clipPlane];
+        o.material.clipShadows = true;
+      }
+    });
+    b.position.set(bx, 0, bz);
+    asmRoot.add(b);
+    boltCopies.push(b);
+  }
+}
+
+if (parts.cutter) {
+  parts.cutter.visible = false;
+  for (let i = 0; i < 6; i++) {
+    const ang = (i * Math.PI * 2) / 6;
+    const c = parts.cutter.clone();
+    c.traverse((o) => {
+      if (o.isMesh) {
+        o.material = new THREE.MeshBasicMaterial({
+          color: 0x22d3ee,
+          transparent: true,
+          opacity: 0.78,
+        });
+      }
+    });
+    c.position.set(36 + 13.8 * Math.cos(ang), 0, -13.8 * Math.sin(ang));
+    asmRoot.add(c);
+    cutterCopies.push(c);
+  }
+}
+
+const pinionMats = [];
+const wheelMats = [];
+const jamRed = new THREE.Color(0xdc2626);
+parts.pinion.traverse((o) => {
+  if (o.isMesh) pinionMats.push({ m: o.material, col: o.material.color.clone() });
+});
+parts.wheel.traverse((o) => {
+  if (o.isMesh) wheelMats.push({ m: o.material, col: o.material.color.clone() });
+});
+
+const timeline = await fetch("/output/zack_timeline.json").then((r) => r.json());
+
+// Pre-build subtle vignette overlay on offscreen canvas for fast compositing
+const vigCanvas = document.createElement("canvas");
+vigCanvas.width = W;
+vigCanvas.height = H;
+const vctx = vigCanvas.getContext("2d");
+const vgrad = vctx.createRadialGradient(W * 0.5, H * 0.45, W * 0.35, W * 0.5, H * 0.5, H * 0.65);
+vgrad.addColorStop(0, "rgba(0,0,0,0)");
+vgrad.addColorStop(1, "rgba(4,7,12,0.68)");
+vctx.fillStyle = vgrad;
+vctx.fillRect(0, 0, W, H);
+
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const smoothstep = (x) => { const t = clamp01(x); return t * t * (3 - 2 * t); };
+const easeOutCubic = (x) => 1 - Math.pow(1 - clamp01(x), 3);
+const easeOutBack = (x) => {
+  const t = clamp01(x) - 1;
+  const s = 1.70158;
+  return 1 + t * t * ((s + 1) * t + s);
+};
+const lerp = (a, b, t) => a + (b - a) * t;
+
+function setCam(pos, target, fov = 34) {
+  camera.fov = fov;
+  camera.updateProjectionMatrix();
+  camera.position.set(pos[0], pos[1], pos[2]);
+  camera.lookAt(target[0], target[1], target[2]);
+}
+
+function setJamGlow(amount) {
+  for (const it of pinionMats) {
+    it.m.color.copy(it.col).lerp(jamRed, amount * 0.78);
+    it.m.emissive.setRGB(amount * 0.85, 0.01 * amount, 0.01 * amount);
+    it.m.emissiveIntensity = amount > 0 ? 1.4 : 0;
+  }
+  for (const it of wheelMats) {
+    it.m.color.copy(it.col).lerp(jamRed, amount * 0.78);
+    it.m.emissive.setRGB(amount * 0.85, 0.01 * amount, 0.01 * amount);
+    it.m.emissiveIntensity = amount > 0 ? 1.4 : 0;
+  }
+}
+
+function drawCaption2D(txt) {
+  if (!txt) return;
+  const font = '900 72px "Segoe UI Black", "Arial Black", sans-serif';
+  ctx.font = font;
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+
+  const words = txt.toUpperCase().split(" ");
+  // Wrap into lines <= 940px
+  const lines = [];
+  let lineWords = [];
+  for (const w of words) {
+    const testStr = [...lineWords, w].join(" ");
+    if (ctx.measureText(testStr).width <= 940 || lineWords.length === 0) {
+      lineWords.push(w);
+    } else {
+      lines.push(lineWords);
+      lineWords = [w];
+    }
+  }
+  if (lineWords.length) lines.push(lineWords);
+
+  const lineH = 82;
+  const startY = 1440 - ((lines.length - 1) * lineH) / 2;
+
+  lines.forEach((lw, li) => {
+    const fullLine = lw.join(" ");
+    const totalW = ctx.measureText(fullLine).width;
+    let curX = (W - totalW) / 2;
+    const cy = startY + li * lineH;
+
+    for (let wi = 0; wi < lw.length; wi++) {
+      const token = lw[wi] + (wi < lw.length - 1 ? " " : "");
+      const isHL = /\d|2:1|2X|70|12-TOOTH|24-TOOTH|MILLIMETER|INVOLUTE/i.test(lw[wi]);
+      ctx.save();
+      ctx.lineJoin = "round";
+      ctx.lineWidth = 18;
+      ctx.strokeStyle = "#06090f";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.85)";
+      ctx.shadowBlur = 18;
+      ctx.shadowOffsetY = 6;
+      ctx.strokeText(token, curX, cy);
+      ctx.shadowColor = "transparent";
+      ctx.fillStyle = isHL ? "#facc15" : "#ffffff";
+      ctx.fillText(token, curX, cy);
+      ctx.restore();
+      curX += ctx.measureText(token).width;
+    }
+  });
+}
+
+window.renderAtTime = (t) => {
+  let activeScene = timeline.scenes[timeline.scenes.length - 1];
+  for (const sc of timeline.scenes) {
+    if (t >= sc.start && t <= sc.end) {
+      activeScene = sc;
+      break;
+    }
+  }
+
+  const u = clamp01((t - activeScene.start) / Math.max(0.001, activeScene.dur));
+
+  // Reset defaults
+  setJamGlow(0);
+  clipPlane.constant = 200;
+  laserStrip.visible = false;
+  pitchRing1.material.opacity = 0;
+  pitchRing2.material.opacity = 0;
+  parts.base.visible = true;
+  parts.base.position.set(0, 0, 0);
+  parts.shaft1.visible = true;
+  parts.shaft1.position.set(0, 0, 0);
+  parts.shaft2.visible = true;
+  parts.shaft2.position.set(0, 0, 0);
+  parts.pinion.visible = true;
+  parts.pinion.position.set(0, 0.5, 0);
+  parts.wheel.visible = true;
+  parts.wheel.position.set(36, 0.5, 0);
+  parts.wheel_solid.visible = false;
+  for (const b of boltCopies) { b.visible = true; b.position.y = 0; }
+  for (const c of cutterCopies) { c.visible = false; }
+
+  const speechU = clamp01((t - activeScene.start) / Math.max(0.001, activeScene.speech_dur));
+  let capText = "";
+  for (const [c0, c1, txt] of activeScene.chunks) {
+    if (speechU >= c0 && speechU <= c1 + 0.001) {
+      capText = txt;
+      break;
+    }
+  }
+  if (!capText && activeScene.chunks.length) {
+    capText = activeScene.chunks[activeScene.chunks.length - 1][2];
+  }
+
+  if (activeScene.id === "jam_hook") {
+    const jamPhase = u < 0.52;
+    if (jamPhase) {
+      const p = u / 0.52;
+      const shake = Math.sin(p * 36) * 0.45;
+      const jitterTheta = Math.sin(p * 28) * 0.04;
+      parts.wheel.position.set(34.3, 0.5, 0);
+      parts.shaft2.position.set(-1.7, 0, 0);
+      parts.pinion.rotation.y = jitterTheta;
+      parts.wheel.rotation.y = Math.PI / 24 - jitterTheta * 0.5;
+      setJamGlow(0.45 + 0.45 * Math.abs(Math.sin(p * 16)));
+      setCam([12 + shake, 68 + shake * 0.3, 88], [13, 4, 0], 38);
+    } else {
+      const p = (u - 0.52) / 0.48;
+      const snap = easeOutBack(Math.min(1, p * 3.5));
+      const cdNow = lerp(34.3, 36.0, snap);
+      const theta = p * Math.PI * 1.1;
+      parts.wheel.position.set(cdNow, 0.5, 0);
+      parts.shaft2.position.set(cdNow - 36.0, 0, 0);
+      parts.pinion.rotation.y = theta;
+      parts.wheel.rotation.y = Math.PI / 24 - theta * 0.5;
+      setCam([lerp(12, 26, smoothstep(p)), lerp(68, 96, smoothstep(p)), lerp(88, 130, smoothstep(p))], [16, 4, 0], 40);
+    }
+  } else if (activeScene.id === "involute") {
+    const theta = u * Math.PI * 1.4;
+    parts.pinion.rotation.y = theta;
+    parts.wheel.rotation.y = Math.PI / 24 - theta * 0.5;
+    pitchRing1.material.opacity = 0.85 * Math.sin(Math.PI * clamp01(u * 1.1));
+    pitchRing2.material.opacity = 0.85 * Math.sin(Math.PI * clamp01(u * 1.1));
+    setCam([lerp(12, 16, smoothstep(u)), lerp(88, 76, smoothstep(u)), lerp(38, 48, smoothstep(u))], [13, 4, 0], 38);
+  } else if (activeScene.id === "build_cut") {
+    const theta = u * Math.PI * 0.5;
+    parts.pinion.rotation.y = theta;
+    const wheelRot = Math.PI / 24 - theta * 0.5;
+    parts.wheel.rotation.y = wheelRot;
+    parts.wheel_solid.rotation.y = wheelRot;
+
+    const pPin = easeOutBack(clamp01(u / 0.26));
+    parts.pinion.position.set(0, lerp(48, 0.5, pPin), 0);
+    parts.pinion.visible = u > 0.01;
+
+    const pWheel = easeOutBack(clamp01((u - 0.24) / 0.28));
+    const yWheel = lerp(56, 0.5, pWheel);
+    const punched = u >= 0.72;
+    parts.wheel_solid.visible = u > 0.24 && !punched;
+    parts.wheel_solid.position.set(36, yWheel, 0);
+    parts.wheel.visible = punched;
+    parts.wheel.position.set(36, yWheel, 0);
+
+    if (u >= 0.55 && u <= 0.86) {
+      const lu = (u - 0.55) / 0.31;
+      let cy = 24;
+      if (lu < 0.45) cy = lerp(32, -2.5, easeOutCubic(lu / 0.45));
+      else if (lu < 0.65) cy = -2.5;
+      else cy = lerp(-2.5, 36, smoothstep((lu - 0.65) / 0.35));
+      for (const c of cutterCopies) {
+        c.visible = true;
+        c.position.y = cy;
+      }
+    }
+
+    boltCopies.forEach((b, idx) => {
+      const bu = clamp01((u - (0.76 + idx * 0.045)) / 0.10);
+      b.visible = bu > 0;
+      b.position.y = lerp(28, 0, easeOutBack(bu));
+    });
+
+    const az = lerp(-0.52, 0.38, smoothstep(u));
+    const dist = lerp(225, 200, smoothstep(u));
+    const el = lerp(115, 95, smoothstep(u));
+    setCam([18 + dist * Math.sin(az), el, dist * Math.cos(az)], [18, 6, 0], 44);
+  } else if (activeScene.id === "cutaway") {
+    const theta = u * Math.PI * 1.2;
+    parts.pinion.rotation.y = theta;
+    parts.wheel.rotation.y = Math.PI / 24 - theta * 0.5;
+    const sweep = Math.sin(Math.PI * clamp01(u));
+    const cutZ = lerp(34, -2, smoothstep(sweep));
+    clipPlane.constant = cutZ;
+    laserStrip.visible = u > 0.04 && u < 0.96;
+    laserStrip.position.set(18, 4, cutZ);
+
+    const az = lerp(0.32, -0.32, smoothstep(u));
+    setCam([18 + 165 * Math.sin(az), 72, 165 * Math.cos(az)], [18, 4, 0], 42);
+  } else {
+    const theta = u * Math.PI * 3.0;
+    parts.pinion.rotation.y = theta;
+    parts.wheel.rotation.y = Math.PI / 24 - theta * 0.5;
+
+    const az = lerp(-0.42, 0.52, smoothstep(u));
+    const dist = lerp(180, 225, smoothstep(u));
+    const el = lerp(68, 96, smoothstep(u));
+    setCam([18 + dist * Math.sin(az), el, dist * Math.cos(az)], [18, 4, 0], 44);
+  }
+
+  renderer.render(scene, camera);
+  ctx.drawImage(glCanvas, 0, 0);
+  ctx.drawImage(vigCanvas, 0, 0);
+  drawCaption2D(capText);
+};
+
+window.renderBatchAndStream = async (times) => {
+  for (let i = 0; i < times.length; i++) {
+    window.renderAtTime(times[i]);
+    const blob = await new Promise((res) => compCanvas.toBlob(res, "image/jpeg", 0.92));
+    await fetch("/frame", { method: "POST", body: blob });
+  }
+};
+
+window.__READY = true;
+</script>
+</body>
+</html>

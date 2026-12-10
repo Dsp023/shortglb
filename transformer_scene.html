@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 1080px;
+    height: 1920px;
+    overflow: hidden;
+    background: #04070d;
+  }
+  canvas#gl { display: none; }
+  canvas#comp { display: block; width: 1080px; height: 1920px; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "/node_modules/three/build/three.module.js",
+    "three/addons/": "/node_modules/three/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<canvas id="gl" width="1080" height="1920"></canvas>
+<canvas id="comp" width="1080" height="1920"></canvas>
+
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+
+const W = 1080, H = 1920;
+const glCanvas = document.getElementById("gl");
+const compCanvas = document.getElementById("comp");
+const ctx = compCanvas.getContext("2d", { alpha: false });
+
+const renderer = new THREE.WebGLRenderer({
+  canvas: glCanvas,
+  antialias: true,
+  powerPreference: "high-performance",
+  preserveDrawingBuffer: true,
+});
+renderer.setSize(W, H, false);
+renderer.setPixelRatio(1);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.08;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.localClippingEnabled = true;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x04070d);
+scene.fog = new THREE.FogExp2(0x04070d, 0.0020);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.95;
+
+const camera = new THREE.PerspectiveCamera(42, W / H, 1.0, 2000);
+
+// Dark studio floor + subtle circuit grid
+const floor = new THREE.Mesh(
+  new THREE.CircleGeometry(480, 64),
+  new THREE.MeshStandardMaterial({ color: 0x060911, metalness: 0.5, roughness: 0.48 })
+);
+floor.rotation.x = -Math.PI / 2;
+floor.position.set(0, -6.2, 0);
+floor.receiveShadow = true;
+scene.add(floor);
+
+const grid = new THREE.GridHelper(320, 32, 0x162238, 0x0b1220);
+grid.position.set(0, -6.12, 0);
+scene.add(grid);
+
+// Dramatic 3-point lighting
+const keyLight = new THREE.DirectionalLight(0xfff5e6, 2.7);
+keyLight.position.set(70, 130, 95);
+keyLight.castShadow = true;
+keyLight.shadow.mapSize.set(1024, 1024);
+keyLight.shadow.camera.near = 10;
+keyLight.shadow.camera.far = 380;
+keyLight.shadow.camera.left = -95;
+keyLight.shadow.camera.right = 95;
+keyLight.shadow.camera.top = 95;
+keyLight.shadow.camera.bottom = -95;
+keyLight.shadow.bias = -0.0005;
+scene.add(keyLight);
+
+const rimCyan = new THREE.DirectionalLight(0x22d3ee, 2.4);
+rimCyan.position.set(-90, 65, -85);
+scene.add(rimCyan);
+
+const rimGold = new THREE.PointLight(0xfacc15, 1.8, 300);
+rimGold.position.set(85, 35, 65);
+scene.add(rimGold);
+
+scene.add(new THREE.HemisphereLight(0x94a3b8, 0x0f172a, 0.50));
+
+// Load Sculta GLB
+const asmRoot = new THREE.Group();
+scene.add(asmRoot);
+
+const templates = {};
+const gltf = await new Promise((resolve, reject) => {
+  new GLTFLoader().load("/output/transformer.glb", resolve, undefined, reject);
+});
+
+for (const child of [...gltf.scene.children]) {
+  child.traverse((obj) => {
+    if (obj.isMesh) {
+      obj.geometry.scale(1000, 1000, 1000);
+      obj.geometry.computeBoundingBox();
+      obj.geometry.computeBoundingSphere();
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+      obj.material = obj.material.clone();
+      obj.material.side = THREE.DoubleSide;
+    }
+  });
+  templates[child.name] = child;
+}
+
+// 1. Silicon Board
+const board = templates.board.clone();
+asmRoot.add(board);
+
+// 2. MLP Feed-Forward Block (fit cleanly between matrix bay z=+22 and prob bay z=+31)
+const clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 150);
+const mlpBlock = templates.mlp_block.clone();
+mlpBlock.scale.set(1, 1, 0.52);
+mlpBlock.position.set(0, 0, 26.5);
+mlpBlock.traverse((o) => {
+  if (o.isMesh) {
+    o.material = o.material.clone();
+    o.material.clippingPlanes = [clipPlane];
+    o.material.clipShadows = true;
+  }
+});
+asmRoot.add(mlpBlock);
+
+// Glowing internal neural conduit beams through MLP tunnels
+const mlpConduits = [];
+const tokenXs = [-36, -18, 0, 18, 36];
+for (let i = 0; i < 5; i++) {
+  const c = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.1, 1.1, 32, 16),
+    new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.0 })
+  );
+  c.rotation.x = Math.PI / 2;
+  c.position.set(tokenXs[i], 3.5, 22);
+  asmRoot.add(c);
+  mlpConduits.push(c);
+}
+
+// Laser cutaway plane for MLP
+const laserStrip = new THREE.Mesh(
+  new THREE.PlaneGeometry(98, 18),
+  new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false })
+);
+laserStrip.add(
+  new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.PlaneGeometry(98, 18)),
+    new THREE.LineBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.9 })
+  )
+);
+laserStrip.visible = false;
+asmRoot.add(laserStrip);
+
+// 3. Five Token Blocks + 3D Text Labels
+const labelNames = ["lbl_the", "lbl_river", "lbl_bank", "lbl_was", "lbl_steep"];
+const tokenGroup = [];
+const tokenBaseCol = new THREE.Color(0x64748b);
+const tokenCyanCol = new THREE.Color(0x0ea5e9);
+const tokenRedCol = new THREE.Color(0xdc2626);
+const tokenGoldCol = new THREE.Color(0xeab308);
+
+for (let i = 0; i < 5; i++) {
+  const grp = new THREE.Group();
+  const blk = templates.token_block.clone();
+  let matRef = null;
+  blk.traverse((o) => {
+    if (o.isMesh) {
+      o.material = o.material.clone();
+      matRef = o.material;
+    }
+  });
+  const lbl = templates[labelNames[i]].clone();
+  lbl.position.set(0, 11.2, 0.8);
+  lbl.rotation.x = 0.95; // Stand 3D text upright facing viewer (+Z)
+  grp.add(blk);
+  grp.add(lbl);
+  grp.position.set(tokenXs[i], 0, -36);
+  asmRoot.add(grp);
+  tokenGroup.push({ grp, blk, lbl, mat: matRef });
+}
+
+// 4. Vector Embedding Slices for "BANK" (6 glowing stacked slabs)
+const vecSlices = [];
+for (let k = 0; k < 6; k++) {
+  const s = templates.vec_slice.clone();
+  s.traverse((o) => {
+    if (o.isMesh) {
+      o.material = o.material.clone();
+      o.material.transparent = true;
+    }
+  });
+  s.position.set(0, 0, -36);
+  s.visible = false;
+  asmRoot.add(s);
+  vecSlices.push(s);
+}
+
+// 5. Shockwave Ring on board for parallel slam
+const shockRing = new THREE.Mesh(
+  new THREE.RingGeometry(4, 6.5, 64),
+  new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0, side: THREE.DoubleSide })
+);
+shockRing.rotation.x = -Math.PI / 2;
+shockRing.position.set(0, 0.3, -36);
+asmRoot.add(shockRing);
+
+// 6. 5x5 Attention Matrix Pistons (z = -18..+14, x = -17..+17)
+// Row = Query (0..4), Col = Key (0..4). Row 2 ("BANK") links strongly to Col 1 ("RIVER") & Col 4 ("STEEP")!
+const attnWeights = [
+  [0.75, 0.35, 0.20, 0.15, 0.15], // THE
+  [0.25, 0.85, 0.72, 0.20, 0.45], // RIVER
+  [0.18, 0.96, 0.78, 0.22, 0.88], // BANK -> RIVER(0.96), STEEP(0.88)
+  [0.15, 0.30, 0.55, 0.65, 0.35], // WAS
+  [0.12, 0.52, 0.84, 0.22, 0.80], // STEEP
+];
+const matrixCells = [];
+for (let r = 0; r < 5; r++) {
+  for (let c = 0; c < 5; c++) {
+    const cell = templates.matrix_cell.clone();
+    let matRef = null;
+    cell.traverse((o) => {
+      if (o.isMesh) {
+        o.material = o.material.clone();
+        matRef = o.material;
+      }
+    });
+    const cx = -17.6 + c * 8.8;
+    const cz = -19.6 + r * 8.8;
+    cell.position.set(cx, -1.5, cz);
+    asmRoot.add(cell);
+    matrixCells.push({ mesh: cell, mat: matRef, r, c, w: attnWeights[r][c] });
+  }
+}
+
+// 7. Curved Laser Attention Beams from BANK (idx 2) to all 5 tokens + traveling energy packets
+const attnBeams = [];
+const energyOrbs = [];
+const beamWeights = [0.22, 0.98, 0.50, 0.22, 0.90];
+for (let j = 0; j < 5; j++) {
+  const x0 = tokenXs[2], x1 = tokenXs[j];
+  const dist = Math.abs(x1 - x0);
+  const arcH = 14 + dist * 0.45;
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(x0, 9.5, -36),
+    new THREE.Vector3((x0 + x1) * 0.5, arcH, -36 + dist * 0.12),
+    new THREE.Vector3(x1, 9.5, -36),
+  ]);
+  const radius = j === 1 || j === 4 ? 0.65 : 0.26;
+  const beam = new THREE.Mesh(
+    new THREE.TubeGeometry(curve, 32, radius, 10, false),
+    new THREE.MeshBasicMaterial({
+      color: j === 1 || j === 4 ? 0xfacc15 : 0x38bdf8,
+      transparent: true,
+      opacity: 0,
+    })
+  );
+  asmRoot.add(beam);
+  attnBeams.push({ mesh: beam, curve, w: beamWeights[j] });
+
+  if (j === 1 || j === 4) {
+    const orb = new THREE.Mesh(
+      new THREE.SphereGeometry(1.6, 16, 16),
+      new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0 })
+    );
+    asmRoot.add(orb);
+    energyOrbs.push({ mesh: orb, curve });
+  }
+}
+
+// 8. 7 Output Probability Bars at z = +38
+const probHeights = [0.22, 0.35, 0.18, 0.42, 1.00, 0.28, 0.15];
+const probBars = [];
+for (let i = 0; i < 7; i++) {
+  const bar = templates.prob_bar.clone();
+  let matRef = null;
+  bar.traverse((o) => {
+    if (o.isMesh) {
+      o.material = o.material.clone();
+      matRef = o.material;
+    }
+  });
+  bar.position.set(-27 + i * 9.0, -2.0, 38);
+  asmRoot.add(bar);
+  probBars.push({ mesh: bar, mat: matRef, targetH: probHeights[i], isWin: i === 4 });
+}
+const lblMuddy = templates.lbl_muddy.clone();
+lblMuddy.visible = false;
+asmRoot.add(lblMuddy);
+
+const timeline = await fetch("/output/transformer_timeline.json").then((r) => r.json());
+
+// Subtle vignette
+const vigCanvas = document.createElement("canvas");
+vigCanvas.width = W;
+vigCanvas.height = H;
+const vctx = vigCanvas.getContext("2d");
+const vgrad = vctx.createRadialGradient(W * 0.5, H * 0.45, W * 0.35, W * 0.5, H * 0.5, H * 0.65);
+vgrad.addColorStop(0, "rgba(0,0,0,0)");
+vgrad.addColorStop(1, "rgba(4,7,13,0.68)");
+vctx.fillStyle = vgrad;
+vctx.fillRect(0, 0, W, H);
+
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const smoothstep = (x) => { const t = clamp01(x); return t * t * (3 - 2 * t); };
+const easeOutCubic = (x) => 1 - Math.pow(1 - clamp01(x), 3);
+const easeOutBack = (x) => {
+  const t = clamp01(x) - 1;
+  const s = 1.70158;
+  return 1 + t * t * ((s + 1) * t + s);
+};
+const lerp = (a, b, t) => a + (b - a) * t;
+
+function setCam(pos, target, fov = 42) {
+  camera.fov = fov;
+  camera.updateProjectionMatrix();
+  camera.position.set(pos[0], pos[1], pos[2]);
+  camera.lookAt(target[0], target[1], target[2]);
+}
+
+function drawCaption2D(txt) {
+  if (!txt) return;
+  ctx.font = '900 70px "Segoe UI Black", "Arial Black", sans-serif';
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+  const words = txt.toUpperCase().split(" ");
+  const lines = [];
+  let cur = [];
+  for (const w of words) {
+    const cand = [...cur, w].join(" ");
+    if (ctx.measureText(cand).width <= 940 || cur.length === 0) cur.push(w);
+    else { lines.push(cur); cur = [w]; }
+  }
+  if (cur.length) lines.push(cur);
+
+  const lineH = 82;
+  const startY = 1445 - ((lines.length - 1) * lineH) / 2;
+  lines.forEach((lw, li) => {
+    const totalW = ctx.measureText(lw.join(" ")).width;
+    let curX = (W - totalW) / 2;
+    const cy = startY + li * lineH;
+    for (let wi = 0; wi < lw.length; wi++) {
+      const token = lw[wi] + (wi < lw.length - 1 ? " " : "");
+      const isHL = /3D|VECTOR|SELF-ATTENTION|QUERY|RIVER|STEEP|BANK|WATER|HIGHEST|THOUSANDS|SLAMS|AT ONCE/i.test(lw[wi]);
+      ctx.save();
+      ctx.lineJoin = "round";
+      ctx.lineWidth = 18;
+      ctx.strokeStyle = "#04070d";
+      ctx.shadowColor = "rgba(0,0,0,0.88)";
+      ctx.shadowBlur = 18;
+      ctx.shadowOffsetY = 6;
+      ctx.strokeText(token, curX, cy);
+      ctx.shadowColor = "transparent";
+      ctx.fillStyle = isHL ? "#facc15" : "#ffffff";
+      ctx.fillText(token, curX, cy);
+      ctx.restore();
+      curX += ctx.measureText(token).width;
+    }
+  });
+}
+
+window.renderAtTime = (t) => {
+  let activeScene = timeline.scenes[timeline.scenes.length - 1];
+  for (const sc of timeline.scenes) {
+    if (t >= sc.start && t <= sc.end) { activeScene = sc; break; }
+  }
+  const u = clamp01((t - activeScene.start) / Math.max(0.001, activeScene.dur));
+
+  // Reset state
+  clipPlane.constant = 160;
+  laserStrip.visible = false;
+  shockRing.material.opacity = 0;
+  lblMuddy.visible = false;
+  for (const s of vecSlices) s.visible = false;
+  for (const c of mlpConduits) c.material.opacity = 0;
+  for (const b of attnBeams) b.mesh.material.opacity = 0;
+  for (const o of energyOrbs) o.mesh.material.opacity = 0;
+
+  for (let i = 0; i < 5; i++) {
+    tokenGroup[i].grp.visible = true;
+    tokenGroup[i].grp.position.set(tokenXs[i], 0, -36);
+    tokenGroup[i].grp.scale.setScalar(1);
+    tokenGroup[i].mat.color.copy(tokenBaseCol);
+    tokenGroup[i].mat.emissive.setRGB(0, 0, 0);
+  }
+  for (const cell of matrixCells) {
+    cell.mesh.scale.set(1, 0.15, 1);
+    cell.mesh.position.y = -1.2;
+    cell.mat.color.setHex(0x1e293b);
+    cell.mat.emissive.setRGB(0, 0, 0);
+  }
+  for (const pb of probBars) {
+    pb.mesh.scale.set(1, 0.08, 1);
+    pb.mesh.position.y = -1.5;
+    pb.mat.color.setHex(0x475569);
+    pb.mat.emissive.setRGB(0, 0, 0);
+  }
+
+  // Caption sync
+  const speechU = clamp01((t - activeScene.start) / Math.max(0.001, activeScene.speech_dur));
+  let capText = "";
+  for (const [c0, c1, txt] of activeScene.chunks) {
+    if (speechU >= c0 && speechU <= c1 + 0.001) { capText = txt; break; }
+  }
+  if (!capText && activeScene.chunks.length) capText = activeScene.chunks[activeScene.chunks.length - 1][2];
+
+  if (activeScene.id === "parallel_hook") {
+    if (u < 0.48) {
+      // Sequential slow bottleneck attempt on token 0 & 1
+      const p = u / 0.48;
+      for (let i = 0; i < 5; i++) {
+        if (i > 1) tokenGroup[i].grp.visible = false;
+      }
+      tokenGroup[0].grp.position.set(-36, 0, -36);
+      tokenGroup[0].mat.color.copy(tokenRedCol);
+      tokenGroup[0].mat.emissive.setRGB(0.6, 0.05, 0.05);
+      const slide = smoothstep(clamp01((p - 0.35) / 0.45));
+      tokenGroup[1].grp.position.set(lerp(-58, -24, slide), 0, -36);
+      tokenGroup[1].mat.color.copy(tokenRedCol);
+      tokenGroup[1].mat.emissive.setRGB(0.6, 0.05, 0.05);
+      setCam([lerp(-35, -18, p), 62, 68], [-22, 4, -36], 42);
+    } else {
+      // All 5 slam down simultaneously!
+      const p = (u - 0.48) / 0.52;
+      const drop = easeOutBack(clamp01(p * 2.4));
+      for (let i = 0; i < 5; i++) {
+        tokenGroup[i].grp.visible = true;
+        tokenGroup[i].grp.position.set(tokenXs[i], lerp(42, 0, drop), -36);
+        tokenGroup[i].mat.color.copy(i === 2 ? tokenCyanCol : tokenBaseCol);
+      }
+      if (p > 0.18 && p < 0.75) {
+        const sp = (p - 0.18) / 0.57;
+        shockRing.material.opacity = (1 - sp) * 0.85;
+        shockRing.scale.setScalar(1 + sp * 12);
+      }
+      setCam([lerp(-18, 20, smoothstep(p)), lerp(62, 92, smoothstep(p)), lerp(68, 148, smoothstep(p))], [0, 4, -22], 44);
+    }
+  } else if (activeScene.id === "embeddings") {
+    // Macro zoom on BANK expanding into 6 glowing vector layers
+    const p = smoothstep(clamp01(u * 1.25));
+    tokenGroup[2].grp.position.set(0, lerp(0, 22, p), -36);
+    tokenGroup[2].mat.color.copy(tokenCyanCol);
+    tokenGroup[2].mat.emissive.setRGB(0.05, 0.35, 0.65);
+
+    for (let k = 0; k < 6; k++) {
+      const s = vecSlices[k];
+      s.visible = u > 0.08;
+      const kp = easeOutBack(clamp01((u - 0.08 - k * 0.04) / 0.35));
+      s.position.set(0, lerp(0.5, 2.0 + k * 3.2, kp), -36);
+      s.rotation.y = Math.sin(u * Math.PI * 1.5 + k * 0.35) * 0.18;
+    }
+    setCam([lerp(24, -28, smoothstep(u)), lerp(48, 38, smoothstep(u)), lerp(22, 26, smoothstep(u))], [0, 12, -36], 42);
+  } else if (activeScene.id === "attention") {
+    // Query laser arcs from BANK + 5x5 matrix pistons rising
+    tokenGroup[2].mat.color.copy(tokenGoldCol);
+    tokenGroup[2].mat.emissive.setRGB(0.65, 0.45, 0.05);
+    tokenGroup[1].mat.color.copy(tokenCyanCol);
+    tokenGroup[4].mat.color.copy(tokenCyanCol);
+
+    const beamU = clamp01((u - 0.10) / 0.40);
+    attnBeams.forEach((b, idx) => {
+      b.mesh.material.opacity = easeOutCubic(beamU) * (idx === 1 || idx === 4 ? 0.92 : 0.28);
+    });
+
+    const matU = clamp01((u - 0.25) / 0.55);
+    matrixCells.forEach((cell) => {
+      const rise = easeOutBack(clamp01(matU * 1.4 - cell.r * 0.08));
+      const hScale = lerp(0.12, cell.w, rise);
+      cell.mesh.scale.set(1, hScale, 1);
+      cell.mesh.position.y = -0.8;
+      const hot = cell.r === 2 && (cell.c === 1 || cell.c === 4);
+      if (hot) {
+        cell.mat.color.setHex(0xfacc15);
+        cell.mat.emissive.setRGB(0.65, 0.45, 0.02);
+      } else if (cell.w > 0.65) {
+        cell.mat.color.setHex(0x38bdf8);
+        cell.mat.emissive.setRGB(0.05, 0.30, 0.50);
+      } else {
+        cell.mat.color.setHex(0x334155);
+      }
+    });
+
+    const az = lerp(-0.32, 0.38, smoothstep(u));
+    setCam([168 * Math.sin(az), lerp(124, 108, smoothstep(u)), 168 * Math.cos(az) - 10], [0, 4, -14], 45);
+  } else if (activeScene.id === "context_mix") {
+    // Energy orbs flow from RIVER & STEEP into BANK + laser cutaway slices MLP
+    attnBeams.forEach((b, idx) => {
+      b.mesh.material.opacity = idx === 1 || idx === 4 ? 0.85 : 0.15;
+    });
+    const orbU = clamp01(u / 0.65);
+    energyOrbs.forEach((o) => {
+      o.mesh.visible = u < 0.72;
+      o.mesh.material.opacity = 0.95;
+      o.mesh.position.copy(o.curve.getPointAt(clamp01(1 - orbU))); // flow from RIVER/STEEP -> BANK
+    });
+
+    const mix = smoothstep(clamp01((u - 0.25) / 0.55));
+    tokenGroup[1].mat.color.copy(tokenCyanCol);
+    tokenGroup[4].mat.color.copy(tokenCyanCol);
+    tokenGroup[2].mat.color.copy(tokenGoldCol).lerp(tokenCyanCol, mix);
+    tokenGroup[2].mat.emissive.setRGB(lerp(0.5, 0.05, mix), lerp(0.35, 0.55, mix), lerp(0.02, 0.85, mix));
+
+    // Keep matrix pistons raised
+    matrixCells.forEach((cell) => {
+      cell.mesh.scale.set(1, cell.w, 1);
+      cell.mesh.position.y = -0.8;
+      cell.mat.color.setHex(cell.r === 2 && (cell.c === 1 || cell.c === 4) ? 0xfacc15 : 0x38bdf8);
+    });
+
+    // Laser cutaway across MLP block (z = 22..31)
+    const cutS = Math.sin(Math.PI * clamp01((u - 0.15) / 0.85));
+    const cutZ = lerp(33, 21, smoothstep(cutS));
+    clipPlane.constant = cutZ;
+    laserStrip.visible = u > 0.18 && u < 0.95;
+    laserStrip.position.set(0, 6.5, cutZ);
+    mlpConduits.forEach((c) => {
+      c.material.opacity = 0.85 * clamp01(u * 2);
+    });
+
+    setCam([lerp(36, -42, smoothstep(u)), lerp(68, 56, smoothstep(u)), lerp(92, 108, smoothstep(u))], [0, 5, 10], 43);
+  } else {
+    // Logits output probability tower!
+    matrixCells.forEach((cell) => {
+      cell.mesh.scale.set(1, cell.w, 1);
+      cell.mesh.position.y = -0.8;
+      cell.mat.color.setHex(cell.r === 2 && (cell.c === 1 || cell.c === 4) ? 0xfacc15 : 0x38bdf8);
+    });
+    tokenGroup[2].mat.color.copy(tokenCyanCol);
+    mlpConduits.forEach((c) => { c.material.opacity = 0.6; });
+
+    probBars.forEach((pb, i) => {
+      const delay = i * 0.04;
+      const bu = easeOutBack(clamp01((u - delay) / 0.45));
+      const h = lerp(0.08, pb.targetH, bu);
+      pb.mesh.scale.set(1, h, 1);
+      pb.mesh.position.y = -1.2;
+      if (pb.isWin) {
+        pb.mat.color.setHex(0xfacc15);
+        pb.mat.emissive.setRGB(0.75, 0.52, 0.04);
+        lblMuddy.visible = u > 0.35;
+        lblMuddy.position.set(pb.mesh.position.x, -1.2 + h * 26.0 + 3.2, 38);
+        lblMuddy.rotation.x = 1.15;
+      } else {
+        pb.mat.color.setHex(0x64748b);
+      }
+    });
+
+    const az = lerp(-0.45, 0.38, smoothstep(u));
+    const dist = lerp(135, 118, smoothstep(u));
+    setCam([dist * Math.sin(az), lerp(52, 46, smoothstep(u)), 38 + dist * Math.cos(az)], [0, 8, 22], 42);
+  }
+
+  renderer.render(scene, camera);
+  ctx.drawImage(glCanvas, 0, 0);
+  ctx.drawImage(vigCanvas, 0, 0);
+  drawCaption2D(capText);
+};
+
+window.renderBatchAndStream = async (times) => {
+  for (let i = 0; i < times.length; i++) {
+    window.renderAtTime(times[i]);
+    const blob = await new Promise((res) => compCanvas.toBlob(res, "image/jpeg", 0.92));
+    await fetch("/frame", { method: "POST", body: blob });
+  }
+};
+
+window.__READY = true;
+</script>
+</body>
+</html>

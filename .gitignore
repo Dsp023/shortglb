@@ -1,0 +1,13 @@
+node_modules/
+models/
+frames/
+frames_manifest.json
+output/*.mp4
+output/*.wav
+output/*.glb
+output/*.step
+output/*.svg
+output/*.json
+__pycache__/
+*.pyc
+.DS_Store

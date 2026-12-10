@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 1080px;
+    height: 1920px;
+    overflow: hidden;
+    background: #000000;
+  }
+  canvas#gl { display: none; }
+  canvas#comp { display: block; width: 1080px; height: 1920px; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "/node_modules/three/build/three.module.js",
+    "three/addons/": "/node_modules/three/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<canvas id="gl" width="1080" height="1920"></canvas>
+<canvas id="comp" width="1080" height="1920"></canvas>
+
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+
+const W = 1080, H = 1920;
+const glCanvas = document.getElementById("gl");
+const compCanvas = document.getElementById("comp");
+const ctx = compCanvas.getContext("2d", { alpha: false });
+
+const renderer = new THREE.WebGLRenderer({
+  canvas: glCanvas,
+  antialias: true,
+  powerPreference: "high-performance",
+  preserveDrawingBuffer: true,
+});
+renderer.setSize(W, H, false);
+renderer.setPixelRatio(1);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.02;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.localClippingEnabled = true;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x000000);
+scene.fog = new THREE.FogExp2(0x000000, 0.0022);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.65;
+
+const camera = new THREE.PerspectiveCamera(42, W / H, 0.2, 1200);
+
+// Subtle floating 3D dust motes in pure black void
+const moteCount = 500;
+const motePos = new Float32Array(moteCount * 3);
+for (let i = 0; i < moteCount; i++) {
+  motePos[i * 3 + 0] = ((Math.sin(i * 12.9898) * 43758.5453) % 1) * 260 - 130;
+  motePos[i * 3 + 1] = ((Math.sin(i * 78.233) * 19341.123) % 1) * 200 - 100;
+  motePos[i * 3 + 2] = ((Math.sin(i * 39.425) * 63129.871) % 1) * 260 - 130;
+}
+const moteGeo = new THREE.BufferGeometry();
+moteGeo.setAttribute("position", new THREE.BufferAttribute(motePos, 3));
+const motes = new THREE.Points(
+  moteGeo,
+  new THREE.PointsMaterial({ color: 0x38bdf8, size: 0.7, transparent: true, opacity: 0.35 })
+);
+scene.add(motes);
+
+// Realistic 3-point product photography lighting with soft shadows
+const keyLight = new THREE.DirectionalLight(0xfff1dc, 3.4);
+keyLight.position.set(48, 95, 75);
+keyLight.castShadow = true;
+keyLight.shadow.mapSize.set(2048, 2048);
+keyLight.shadow.camera.near = 10;
+keyLight.shadow.camera.far = 260;
+keyLight.shadow.camera.left = -55;
+keyLight.shadow.camera.right = 55;
+keyLight.shadow.camera.top = 55;
+keyLight.shadow.camera.bottom = -55;
+keyLight.shadow.bias = -0.001;
+keyLight.shadow.normalBias = 0.08;
+scene.add(keyLight);
+
+const rimCyan = new THREE.DirectionalLight(0x7dd3fc, 1.35);
+rimCyan.position.set(-75, 50, -65);
+scene.add(rimCyan);
+
+const rimWarm = new THREE.DirectionalLight(0xfbbf24, 1.05);
+rimWarm.position.set(80, 18, -50);
+scene.add(rimWarm);
+
+scene.add(new THREE.HemisphereLight(0x64748b, 0x050608, 0.24));
+
+// Load Sculta GLB
+const templates = {};
+const gltf = await new Promise((resolve, reject) => {
+  new GLTFLoader().load("/output/switch.glb", resolve, undefined, reject);
+});
+
+for (const child of [...gltf.scene.children]) {
+  child.traverse((obj) => {
+    if (obj.isMesh) {
+      obj.geometry.scale(1000, 1000, 1000);
+      obj.geometry.computeBoundingBox();
+      obj.geometry.computeBoundingSphere();
+      obj.material = obj.material.clone();
+      obj.material.side = THREE.DoubleSide;
+    }
+  });
+  templates[child.name] = child;
+}
+
+function clonePart(name, opts = {}) {
+  const c = templates[name].clone();
+  c.traverse((o) => {
+    if (o.isMesh) {
+      o.castShadow = opts.castShadow ?? true;
+      o.receiveShadow = opts.receiveShadow ?? true;
+      o.material = o.material.clone();
+      if (opts.color !== undefined) o.material.color.setHex(opts.color);
+      if (opts.metalness !== undefined) o.material.metalness = opts.metalness;
+      if (opts.roughness !== undefined) o.material.roughness = opts.roughness;
+      if (opts.emissive !== undefined) {
+        o.material.emissive.setHex(opts.emissive);
+        o.material.emissiveIntensity = opts.emissiveIntensity ?? 0.25;
+      }
+      if (opts.transparent) {
+        o.material.transparent = true;
+        o.material.opacity = opts.opacity ?? 0.28;
+        o.material.depthWrite = false;
+        o.castShadow = false;
+      }
+      if (opts.clipPlane) {
+        o.material.clippingPlanes = [opts.clipPlane];
+        o.material.clipShadows = true;
+      }
+    }
+  });
+  return c;
+}
+
+// ============================================================
+// ONE UNIFIED 3D SYSTEM AT ORIGIN (0, 0, 0)
+// 3-Key PCB + Center Hero Cutaway Switch + MCU Debounce Chip
+// ============================================================
+const world = new THREE.Group();
+scene.add(world);
+
+// Main PCB: realistic matte soldermask black
+const pcb = clonePart("pcb_board", { color: 0x0d1117, metalness: 0.10, roughness: 0.62 });
+pcb.scale.set(1.15, 1.0, 1.25);
+pcb.position.set(0, -5.6, 10);
+world.add(pcb);
+
+const housingClip = new THREE.Plane(new THREE.Vector3(0, 0, -1), 15);
+
+function buildSwitchRig(useClip = false, isHero = false) {
+  const grp = new THREE.Group();
+  const cp = useClip ? housingClip : null;
+  const bottom = clonePart("bottom_housing", { color: 0x11141a, metalness: 0.12, roughness: 0.65, clipPlane: cp });
+  const top = clonePart("top_housing", { color: 0xcbd5e1, metalness: 0.05, roughness: 0.14, transparent: true, opacity: 0.26, clipPlane: cp });
+  // Real satin POM stem (rich deep teal, zero washed-out self-emission so bevels shade naturally!)
+  const stem = clonePart("stem", { color: 0x0e7490, metalness: 0.04, roughness: 0.30, emissive: 0x000000, emissiveIntensity: 0 });
+  const spring = clonePart("spring", { color: 0xb8c4d0, metalness: 0.96, roughness: 0.18 });
+  spring.position.set(0, -4.2, 0);
+  // Real PBT keycaps: deep obsidian charcoal outer keys + rich slate-navy hero keycap
+  const keycap = clonePart("keycap", {
+    color: isHero ? 0x263244 : 0x181c24,
+    metalness: 0.04,
+    roughness: 0.58,
+  });
+  keycap.position.set(0, 6.2, 0);
+  // Real stamped phosphor-bronze / warm copper-gold leaves
+  const leafFixed = clonePart("leaf_fixed", { color: 0xd48b35, metalness: 0.94, roughness: 0.22 });
+  const leafFlex = clonePart("leaf_flex", { color: 0xc86d3b, metalness: 0.93, roughness: 0.20 });
+  leafFlex.position.set(2.2, -4.8, 0);
+  grp.add(bottom, top, stem, spring, keycap, leafFixed, leafFlex);
+  return { grp, bottom, top, stem, spring, keycap, leafFixed, leafFlex };
+}
+
+// Center Hero Switch (x=0, z=0) + Flanking Left/Right Switches (x=-21, +21)
+const leftRig = buildSwitchRig(false, false);
+leftRig.grp.position.set(-21, 0, 0);
+const centerRig = buildSwitchRig(true, true);
+centerRig.grp.position.set(0, 0, 0);
+const rightRig = buildSwitchRig(false, false);
+rightRig.grp.position.set(21, 0, 0);
+world.add(leftRig.grp, centerRig.grp, rightRig.grp);
+
+const clusterRigs = [leftRig, centerRig, rightRig];
+const clusterGlows = [];
+for (let i = 0; i < 3; i++) {
+  const glow = new THREE.Mesh(
+    new THREE.RingGeometry(7.2, 9.4, 32),
+    new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.18, side: THREE.DoubleSide })
+  );
+  glow.rotation.x = -Math.PI / 2;
+  glow.position.set((i - 1) * 21, -5.4, 0);
+  world.add(glow);
+  clusterGlows.push(glow);
+}
+
+// Macro Contact Sparks + 4 Red Voltage Spike Bars (positioned cleanly behind center switch contacts)
+const sparkBall = new THREE.Mesh(
+  new THREE.SphereGeometry(0.65, 16, 16),
+  new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0 })
+);
+sparkBall.position.set(3.35, 0.4, 0);
+world.add(sparkBall);
+
+const sparkRing = new THREE.Mesh(
+  new THREE.RingGeometry(0.6, 1.0, 32),
+  new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0, side: THREE.DoubleSide })
+);
+sparkRing.position.set(3.35, 0.4, 0.9);
+world.add(sparkRing);
+
+const spikeBars = [];
+for (let k = 0; k < 4; k++) {
+  const sb = clonePart("spike_bar");
+  sb.scale.set(0.32, 0.02, 0.32);
+  sb.position.set(0.6 + k * 1.4, -3.5, -4.5);
+  sb.visible = false;
+  world.add(sb);
+  spikeBars.push(sb);
+}
+
+// MCU 5ms Debounce Circuit mounted directly on the front deck of the SAME PCB (z = +26)
+const mcuGroup = new THREE.Group();
+mcuGroup.position.set(0, -5.5, 27);
+world.add(mcuGroup);
+
+const mcu = clonePart("mcu_chip", { color: 0x161920, metalness: 0.35, roughness: 0.48 });
+mcu.scale.setScalar(0.68);
+mcuGroup.add(mcu);
+
+const lbl5ms = clonePart("lbl_5ms", { color: 0xe2e8f0, metalness: 0.2, roughness: 0.35, emissive: 0x38bdf8, emissiveIntensity: 0.22 });
+lbl5ms.scale.setScalar(0.68);
+lbl5ms.position.set(0, 2.7, 0.3);
+lbl5ms.rotation.x = 1.3;
+mcuGroup.add(lbl5ms);
+
+const filterRing = new THREE.Mesh(
+  new THREE.TorusGeometry(8.8, 0.32, 16, 64),
+  new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.72 })
+);
+filterRing.rotation.x = Math.PI / 2;
+filterRing.position.set(0, 1.4, 0);
+mcuGroup.add(filterRing);
+
+// Copper PCB trace (realistic ENIG immersion gold)
+const traceInCurve = new THREE.CatmullRomCurve3([
+  new THREE.Vector3(4.8, -5.35, 1.5),
+  new THREE.Vector3(4.8, -5.35, 15),
+  new THREE.Vector3(-18, -5.35, 22),
+  new THREE.Vector3(-16, -5.35, 27),
+  new THREE.Vector3(-6, -5.35, 27),
+]);
+const traceMat = new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.94, roughness: 0.20 });
+world.add(new THREE.Mesh(new THREE.TubeGeometry(traceInCurve, 32, 0.42, 8, false), traceMat));
+
+const traceOut = new THREE.Mesh(new THREE.BoxGeometry(24, 0.45, 1.1), traceMat);
+traceOut.position.set(17, -5.35, 27);
+world.add(traceOut);
+
+const noisyPulses = [];
+for (let i = 0; i < 4; i++) {
+  const p = new THREE.Mesh(
+    new THREE.BoxGeometry(1.3, 3.2 - i * 0.45, 1.5),
+    new THREE.MeshBasicMaterial({ color: 0xef4444 })
+  );
+  p.position.set(-22 + i * 3.0, 1.8, 0);
+  p.visible = false;
+  mcuGroup.add(p);
+  noisyPulses.push(p);
+}
+
+const cleanPulse = new THREE.Mesh(
+  new THREE.BoxGeometry(6.5, 3.6, 1.8),
+  new THREE.MeshBasicMaterial({ color: 0xfacc15 })
+);
+cleanPulse.position.set(12, 2.0, 0);
+cleanPulse.visible = false;
+mcuGroup.add(cleanPulse);
+
+// ============================================================
+// Timeline + Continuous Optical Zoom Choreography
+// ============================================================
+const timeline = await fetch("/output/switch_timeline.json").then((r) => r.json());
+
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const smoothstep = (x) => { const t = clamp01(x); return t * t * (3 - 2 * t); };
+const smootherstep = (x) => { const t = clamp01(x); return t * t * t * (t * (t * 6 - 15) + 10); };
+const easeOutBack = (x) => {
+  const t = clamp01(x) - 1;
+  const s = 1.70158;
+  return 1 + t * t * ((s + 1) * t + s);
+};
+function lerp(a, b, t) { return a + (b - a) * t; }
+function lerpV3(a, b, t) { return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)]; }
+
+function setCam(pos, target, fov = 42) {
+  camera.fov = fov;
+  camera.updateProjectionMatrix();
+  camera.position.set(pos[0], pos[1], pos[2]);
+  camera.lookAt(target[0], target[1], target[2]);
+}
+
+function applySwitchPress(rig, press01) {
+  const travel = press01 * 4.0;
+  rig.stem.position.y = -travel;
+  rig.keycap.position.y = 6.2 - travel;
+  rig.spring.scale.y = lerp(1.0, 0.52, press01);
+  const leafClose = smoothstep(clamp01((press01 - 0.35) / 0.35));
+  rig.leafFlex.rotation.z = lerp(0.20, 0.01, leafClose);
+}
+
+function drawKineticCaption(txt, popAge) {
+  if (!txt) return;
+  const pop = 1 + 0.18 * Math.exp(-popAge * 26.0);
+  ctx.save();
+  ctx.translate(W / 2, 1500);
+  ctx.scale(pop, pop);
+
+  ctx.font = '900 76px "Segoe UI Black", "Arial Black", sans-serif';
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+
+  const words = txt.toUpperCase().split(" ");
+  const lines = [];
+  let cur = [];
+  for (const w of words) {
+    const cand = [...cur, w].join(" ");
+    if (ctx.measureText(cand).width <= 880 || cur.length === 0) cur.push(w);
+    else { lines.push(cur); cur = [w]; }
+  }
+  if (cur.length) lines.push(cur);
+
+  const lineH = 86;
+  const startY = -((lines.length - 1) * lineH) / 2;
+  lines.forEach((lw, li) => {
+    const totalW = ctx.measureText(lw.join(" ")).width;
+    let curX = -totalW / 2;
+    const cy = startY + li * lineH;
+    for (let wi = 0; wi < lw.length; wi++) {
+      const token = lw[wi] + (wi < lw.length - 1 ? " " : "");
+      const isCyan = /KEY|SPRING|COPPER|SLOW|CHIP|5MS|CRYSTAL|CLEAR/i.test(lw[wi]);
+      const isGold = /BOUNCES|4|2MS|MILLIMETERS|KEYPRESS|VANISHES/i.test(lw[wi]);
+      const isRed = /FAKE|CLICKS|NO|WITHOUT/i.test(lw[wi]);
+
+      ctx.lineJoin = "round";
+      ctx.lineWidth = 18;
+      ctx.strokeStyle = "#000000";
+      ctx.shadowColor = isGold ? "rgba(250,204,21,0.55)" : (isCyan ? "rgba(34,211,238,0.55)" : "rgba(0,0,0,0.9)");
+      ctx.shadowBlur = isGold || isCyan ? 24 : 14;
+      ctx.strokeText(token, curX, cy);
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = isRed ? "#f87171" : (isGold ? "#facc15" : (isCyan ? "#38bdf8" : "#ffffff"));
+      ctx.fillText(token, curX, cy);
+      curX += ctx.measureText(token).width;
+    }
+  });
+  ctx.restore();
+}
+
+// Continuous optical zoom-in -> dive-in -> macro -> dive-down -> pull-out choreography!
+function getZoomPose(id, u) {
+  if (id === "press_explode") {
+    // Start hero 3/4 on center switch, zoom slightly closer as keycap & housing lift off
+    const az = lerp(-0.45, 0.12, smoothstep(u));
+    const dist = lerp(50, 40, smoothstep(u));
+    return {
+      pos: [dist * Math.sin(az), lerp(24, 18, smoothstep(u)), dist * Math.cos(az)],
+      tgt: [0, lerp(3, 5, smoothstep(u)), 0],
+      fov: 42,
+    };
+  }
+  if (id === "stem_spring") {
+    // Zoom STRAIGHT IN onto the stem, spring, and flexing leaf inside the cutaway switch
+    const dist = lerp(34, 24, smoothstep(u));
+    const az = lerp(0.12, 0.24, smoothstep(u));
+    return {
+      pos: [dist * Math.sin(az) + 1.0, lerp(8, 3, smoothstep(u)), dist * Math.cos(az)],
+      tgt: [1.0, 0.2, 0],
+      fov: lerp(38, 34, smoothstep(u)),
+    };
+  }
+  if (id === "macro_bounce") {
+    // Ultra-deep ZOOM IN right between the two copper-gold crosspoint contacts!
+    const dist = lerp(17, 13.5, smoothstep(u));
+    const az = lerp(0.18, -0.10, smoothstep(u));
+    return {
+      pos: [3.2 + dist * Math.sin(az), lerp(1.5, 2.2, smoothstep(u)), dist * Math.cos(az)],
+      tgt: [3.2, 0.4, -0.5],
+      fov: lerp(32, 29, smoothstep(u)),
+    };
+  }
+  if (id === "mcu_debounce") {
+    // Smoothly zoom/pan down along the copper trace onto the 5ms MCU chip on the same PCB!
+    const az = lerp(-0.12, 0.28, smoothstep(u));
+    const dist = lerp(42, 46, smoothstep(u));
+    return {
+      pos: [dist * Math.sin(az), lerp(20, 14, smoothstep(u)), 27 + dist * Math.cos(az)],
+      tgt: [0, -4.0, 27],
+      fov: 38,
+    };
+  }
+  // clean_typing: Smooth ZOOM OUT revealing the full 3-switch keyboard assembly!
+  const az = lerp(0.28, -0.35, smoothstep(u));
+  const dist = lerp(64, 92, smoothstep(u));
+  return {
+    pos: [dist * Math.sin(az), lerp(28, 44, smoothstep(u)), 6 + dist * Math.cos(az)],
+    tgt: [0, 1.0, 4],
+    fov: 43,
+  };
+}
+
+window.renderAtTime = (t) => {
+  let scIdx = timeline.scenes.length - 1;
+  for (let i = 0; i < timeline.scenes.length; i++) {
+    if (t >= timeline.scenes[i].start && t <= timeline.scenes[i].end) { scIdx = i; break; }
+  }
+  const activeScene = timeline.scenes[scIdx];
+  const u = clamp01((t - activeScene.start) / Math.max(0.001, activeScene.dur));
+  motes.rotation.y = t * 0.03;
+
+  // Caption sync + pop-in age
+  const speechU = clamp01((t - activeScene.start) / Math.max(0.001, activeScene.speech_dur));
+  let capText = "";
+  let popAge = 1.0;
+  for (const [c0, c1, txt] of activeScene.chunks) {
+    if (speechU >= c0 && speechU <= c1 + 0.001) {
+      capText = txt;
+      popAge = (speechU - c0) * activeScene.speech_dur;
+      break;
+    }
+  }
+  if (!capText && activeScene.chunks.length) capText = activeScene.chunks[activeScene.chunks.length - 1][2];
+
+  // Continuous Zoom-In / Pull-Out camera transitions (first 22% of each scene)
+  const curPose = getZoomPose(activeScene.id, u);
+  if (scIdx > 0 && u < 0.22) {
+    const prevPose = getZoomPose(timeline.scenes[scIdx - 1].id, 1.0);
+    const tr = smootherstep(u / 0.22);
+    setCam(lerpV3(prevPose.pos, curPose.pos, tr), lerpV3(prevPose.tgt, curPose.tgt, tr), lerp(prevPose.fov, curPose.fov, tr));
+  } else {
+    setCam(curPose.pos, curPose.tgt, curPose.fov);
+  }
+
+  // Defaults for center hero switch & flanking switches
+  leftRig.grp.visible = true;
+  rightRig.grp.visible = true;
+  applySwitchPress(leftRig, 0);
+  applySwitchPress(rightRig, 0);
+  centerRig.keycap.visible = true;
+  centerRig.top.visible = true;
+  centerRig.top.position.y = 0;
+  housingClip.constant = 15;
+  sparkBall.material.opacity = 0;
+  sparkRing.material.opacity = 0;
+  spikeBars.forEach((sb) => { sb.visible = false; });
+  noisyPulses.forEach((np) => { np.visible = false; });
+  cleanPulse.visible = false;
+
+  if (activeScene.id === "press_explode") {
+    const press = u < 0.48 ? Math.sin(Math.PI * clamp01((u - 0.12) / 0.34)) : 0;
+    applySwitchPress(centerRig, press);
+    const exp = smoothstep(clamp01((u - 0.52) / 0.44));
+    centerRig.keycap.position.y += exp * 20.0;
+    centerRig.top.position.y = exp * 10.5;
+  } else if (activeScene.id === "stem_spring") {
+    // Keycap lifted out of view, housing sliced open so stem & helical spring are crystal clear
+    centerRig.keycap.visible = false;
+    centerRig.top.position.y = lerp(10.5, 0, smoothstep(clamp01(u / 0.3)));
+    housingClip.constant = lerp(10, 0.3, smoothstep(clamp01(u / 0.35)));
+    const press = smoothstep(clamp01((u - 0.18) / 0.55));
+    applySwitchPress(centerRig, press);
+  } else if (activeScene.id === "macro_bounce") {
+    // Deep inside cutaway switch: hide outer keycap/top/stem distraction near contacts, animate 4 slow-mo bounces!
+    leftRig.grp.visible = false;
+    rightRig.grp.visible = false;
+    centerRig.keycap.visible = false;
+    centerRig.top.visible = false;
+    housingClip.constant = -2.0;
+    applySwitchPress(centerRig, 1.0);
+
+    const hitFracs = [0.26, 0.42, 0.57, 0.70];
+    let ang = 0.20;
+    let spark = 0.0;
+    if (u > 0.15) {
+      if (u < hitFracs[0]) {
+        ang = lerp(0.20, 0.01, smoothstep((u - 0.15) / (hitFracs[0] - 0.15)));
+      } else if (u < hitFracs[3] + 0.14) {
+        for (let k = 0; k < 4; k++) {
+          const tHit = hitFracs[k];
+          const tNext = k < 3 ? hitFracs[k + 1] : tHit + 0.15;
+          if (u >= tHit && u <= tNext) {
+            const bp = (u - tHit) / (tNext - tHit);
+            const amp = 0.15 * Math.pow(0.66, k);
+            ang = 0.01 + amp * Math.sin(Math.PI * bp);
+            spark = Math.exp(-bp * 9.0);
+          }
+        }
+      } else {
+        ang = 0.01;
+      }
+    }
+    centerRig.leafFlex.rotation.z = ang;
+    sparkBall.material.opacity = spark * 0.95;
+    sparkBall.scale.setScalar(0.5 + spark * 1.4);
+    sparkRing.material.opacity = spark * 0.85;
+    sparkRing.scale.setScalar(0.7 + (1 - spark) * 2.4);
+
+    spikeBars.forEach((sb, k) => {
+      if (u >= hitFracs[k]) {
+        sb.visible = true;
+        const su = easeOutBack(clamp01((u - hitFracs[k]) / 0.12));
+        sb.scale.set(0.32, lerp(0.02, 0.34 - k * 0.05, su), 0.32);
+      }
+    });
+  } else if (activeScene.id === "mcu_debounce") {
+    applySwitchPress(centerRig, 1.0);
+    filterRing.rotation.z = t * 2.4;
+    filterRing.scale.setScalar(1.0 + 0.06 * Math.sin(t * 6.0));
+    noisyPulses.forEach((np, i) => {
+      const xPos = lerp(-24 + i * 2.6, -4.5, clamp01(u * 1.45));
+      np.position.x = xPos;
+      np.visible = xPos < -5.2;
+    });
+    const outP = smoothstep(clamp01((u - 0.44) / 0.52));
+    cleanPulse.visible = u > 0.42;
+    cleanPulse.position.x = lerp(6.0, 22.0, outP);
+  } else {
+    // clean_typing: zoom out to all 3 keys typing cleanly
+    const pressTimes = [0.22, 0.44, 0.66];
+    clusterRigs.forEach((rig, i) => {
+      const dt = u - pressTimes[i];
+      const p = dt >= 0 && dt <= 0.22 ? Math.sin(Math.PI * (dt / 0.22)) : 0;
+      applySwitchPress(rig, p);
+      clusterGlows[i].material.opacity = 0.18 + 0.78 * p;
+    });
+  }
+
+  renderer.render(scene, camera);
+  ctx.drawImage(glCanvas, 0, 0);
+  drawKineticCaption(capText, popAge);
+};
+
+window.renderBatchAndStream = async (times) => {
+  for (let i = 0; i < times.length; i++) {
+    window.renderAtTime(times[i]);
+    const blob = await new Promise((res) => compCanvas.toBlob(res, "image/jpeg", 0.92));
+    await fetch("/frame", { method: "POST", body: blob });
+  }
+};
+
+window.__READY = true;
+</script>
+</body>
+</html>
