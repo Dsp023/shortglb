@@ -6,6 +6,22 @@ See [`SKILL.md`](SKILL.md) for the reusable AI Agent Skill instructions.
 
 ---
 
+## Demo: Mechanical Keyboard Switch & Contact Bounce (60 fps)
+
+Continuous optical zoom-in inside a unified 3-switch + `5ms` debounce MCU PCB assembly built from watertight Sculta CAD parts (`keycap`, translucent `top_housing`, MX `+` `stem`, helical `spring`, flexing phosphor-bronze `leaf_flex` & `leaf_fixed`, `pcb_board`, and `mcu_chip`):
+
+<table>
+  <tr>
+    <td align="center"><img src="assets/switch_01_press.jpg" width="175" alt="1. Keypress & Exploded Housing" /><br /><sub><b>1. Keypress &amp; Housing Reveal</b></sub></td>
+    <td align="center"><img src="assets/switch_02_stem.jpg" width="175" alt="2. Cutaway Stem & Spring" /><br /><sub><b>2. Cutaway Stem &amp; Spring</b></sub></td>
+    <td align="center"><img src="assets/switch_03_bounce.jpg" width="175" alt="3. Macro 4x Contact Bounce" /><br /><sub><b>3. Macro 4× Contact Bounce</b></sub></td>
+    <td align="center"><img src="assets/switch_04_debounce.jpg" width="175" alt="4. 5ms MCU Debounce" /><br /><sub><b>4. 5ms MCU Debounce</b></sub></td>
+    <td align="center"><img src="assets/switch_05_typing.jpg" width="175" alt="5. 3-Switch Typing Finale" /><br /><sub><b>5. 3-Switch Typing Finale</b></sub></td>
+  </tr>
+</table>
+
+---
+
 ## Included Examples
 
 - **Mechanical Keyboard Switch & Contact Bounce** (`prep_switch_audio.py`, `switch_scene.html`)
